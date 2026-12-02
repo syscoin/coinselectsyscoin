@@ -11,7 +11,9 @@ const TX_BASE_SIZE = new BN(11)
 const TX_INPUT_SIZE = {
   LEGACY: new BN(147),
   P2SH: new BN(91),
-  BECH32: new BN(68)
+  BECH32: new BN(68),
+  // SYSCOIN: Core's four-item SLH-DSA P2MR payment opening is 8,160 WU.
+  P2MR: new BN(2040)
 }
 
 const TX_OUTPUT_SIZE = {
@@ -27,6 +29,11 @@ function inputBytes (input) {
 function outputBytes (output) {
   if (output.script) {
     return new BN(output.script.length + 5 + 8) // 5 for OP_PUSHDATA2 max OP_RETURN prefix, 8 for amount
+  }
+  const script = output.scriptPubKey
+  if (script instanceof Uint8Array && script.length === 34 && script[1] === 32 &&
+      (script[0] === 0 || script[0] === 0x51 || script[0] === 0x52)) {
+    return new BN(43) // amount, CompactSize and 32-byte witness program
   }
   return TX_OUTPUT_SIZE[output.type] || TX_OUTPUT_SIZE.LEGACY
 }
@@ -122,8 +129,20 @@ function assetOutput (output, asset, assetGuid, value, allocationIndex, options)
   return result
 }
 
-function transactionBytes (inputs, outputs) {
-  return TX_BASE_SIZE
+// Core's SER_SIZE truncates the sidecar contribution before applying the fee rate.
+function blobVbytes (blobSize) {
+  return blobSize ? new BN(blobSize).divn(100) : ext.BN_ZERO
+}
+
+function pendingDataBytes (memoSize, blobSize) {
+  // The builder appends its data output after selection. A legacy PoDA commitment
+  // script is 35 bytes; modern callers provide the actual script length.
+  const dataSize = blobSize ? Math.max(35, memoSize || 0) : memoSize
+  return blobVbytes(blobSize).addn(dataSize ? dataSize + 13 : 0)
+}
+
+function transactionBytes (inputs, outputs, blobSize) {
+  return TX_BASE_SIZE.add(blobVbytes(blobSize))
     .add(inputs.reduce(function (a, x) {
       return ext.add(a, inputBytes(x))
     }, ext.BN_ZERO))
@@ -153,10 +172,10 @@ function sumOrNaN (range) {
   }, ext.BN_ZERO)
 }
 
-function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options) {
+function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options, pendingBytes = ext.BN_ZERO) {
   const invalid = validateDustOutputs(outputs, options)
   if (invalid) return invalid
-  const bytesAccum = transactionBytes(inputs, outputs)
+  const bytesAccum = transactionBytes(inputs, outputs).add(pendingBytes)
   const feeAfterExtraOutput = ext.mul(feeRate, ext.add(bytesAccum, feeBytes))
   const inputTotal = sumOrNaN(inputs)
   const outputTotal = sumOrNaN(outputs, txVersion)
@@ -295,6 +314,7 @@ module.exports = {
   sumOrNaN,
   sumForgiving,
   transactionBytes,
+  pendingDataBytes,
   uintOrNull,
   validateAssetScripts,
   validateDustOutputs,
