@@ -11,7 +11,9 @@ const TX_BASE_SIZE = new BN(11)
 const TX_INPUT_SIZE = {
   LEGACY: new BN(147),
   P2SH: new BN(91),
-  BECH32: new BN(68)
+  BECH32: new BN(68),
+  // SYSCOIN: Core's four-item SLH-DSA P2MR payment opening is 8,160 WU.
+  P2MR: new BN(2040)
 }
 
 const TX_OUTPUT_SIZE = {
@@ -27,6 +29,11 @@ function inputBytes (input) {
 function outputBytes (output) {
   if (output.script) {
     return new BN(output.script.length + 5 + 8) // 5 for OP_PUSHDATA2 max OP_RETURN prefix, 8 for amount
+  }
+  const script = output.scriptPubKey
+  if (script instanceof Uint8Array && script.length === 34 && script[1] === 32 &&
+      (script[0] === 0 || script[0] === 0x51 || script[0] === 0x52)) {
+    return new BN(43) // amount, CompactSize and 32-byte witness program
   }
   return TX_OUTPUT_SIZE[output.type] || TX_OUTPUT_SIZE.LEGACY
 }

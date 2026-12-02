@@ -10,7 +10,7 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
   const invalid = utils.validateDustOutputs(outputs, options)
   if (invalid) return invalid
 
-  const changeOutputBytes = utils.outputBytes({})
+  const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
   let memoPadding = 0
   if (memoSize) {
     memoPadding = memoSize + 5 + 8 // opreturn overhead + memo size + amount int64
