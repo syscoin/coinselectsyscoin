@@ -129,8 +129,20 @@ function assetOutput (output, asset, assetGuid, value, allocationIndex, options)
   return result
 }
 
-function transactionBytes (inputs, outputs) {
-  return TX_BASE_SIZE
+// Core's SER_SIZE truncates the sidecar contribution before applying the fee rate.
+function blobVbytes (blobSize) {
+  return blobSize ? new BN(blobSize).divn(100) : ext.BN_ZERO
+}
+
+function pendingDataBytes (memoSize, blobSize) {
+  // The builder appends its data output after selection. A legacy PoDA commitment
+  // script is 35 bytes; modern callers provide the actual script length.
+  const dataSize = blobSize ? Math.max(35, memoSize || 0) : memoSize
+  return blobVbytes(blobSize).addn(dataSize ? dataSize + 13 : 0)
+}
+
+function transactionBytes (inputs, outputs, blobSize) {
+  return TX_BASE_SIZE.add(blobVbytes(blobSize))
     .add(inputs.reduce(function (a, x) {
       return ext.add(a, inputBytes(x))
     }, ext.BN_ZERO))
@@ -160,10 +172,10 @@ function sumOrNaN (range) {
   }, ext.BN_ZERO)
 }
 
-function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options) {
+function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options, pendingBytes = ext.BN_ZERO) {
   const invalid = validateDustOutputs(outputs, options)
   if (invalid) return invalid
-  const bytesAccum = transactionBytes(inputs, outputs)
+  const bytesAccum = transactionBytes(inputs, outputs).add(pendingBytes)
   const feeAfterExtraOutput = ext.mul(feeRate, ext.add(bytesAccum, feeBytes))
   const inputTotal = sumOrNaN(inputs)
   const outputTotal = sumOrNaN(outputs, txVersion)
@@ -302,6 +314,7 @@ module.exports = {
   sumOrNaN,
   sumForgiving,
   transactionBytes,
+  pendingDataBytes,
   uintOrNull,
   validateAssetScripts,
   validateDustOutputs,

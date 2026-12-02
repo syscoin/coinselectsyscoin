@@ -13,38 +13,19 @@ function blackjack (utxos, inputs, outputs, feeRate, txVersion, memoSize, blobSi
   if (hasSubtractFee) return {}
 
   const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
-  let memoPadding = 0
-  if (memoSize) {
-    memoPadding = memoSize + 5 + 8 // opreturn overhead + memo size + amount int64
-  }
-  blobSize = blobSize || 0
+  const pendingBytes = utils.pendingDataBytes(memoSize, blobSize)
   let feeBytes = new BN(changeOutputBytes.toNumber() + 4)
-  let bytesAccum = utils.transactionBytes(inputs, outputs)
+  let bytesAccum = utils.transactionBytes(inputs, outputs).add(pendingBytes)
   let inAccum = utils.sumOrNaN(inputs)
   let outAccum = utils.sumOrNaN(outputs, txVersion)
 
   // Check for invalid amounts early
   const hasInvalidAmounts = !inAccum || !outAccum
 
-  const memBytes = new BN(memoPadding)
-  let blobBytes = new BN(blobSize)
-  // factor blobs by 100x in fee market
-  blobBytes = ext.mul(blobBytes, new BN(0.01))
-  bytesAccum = ext.add(bytesAccum, memBytes)
-  feeBytes = ext.add(feeBytes, memBytes)
-  feeBytes = ext.add(feeBytes, blobBytes)
   let fee = ext.mul(feeRate, bytesAccum)
   const dustAmount = utils.dustThreshold(utils.assetChangeOutput(null, options), feeRate, options)
-  if (blobSize) {
-    outAccum = ext.add(outAccum, dustAmount)
-    bytesAccum = ext.add(bytesAccum, changeOutputBytes)
-    feeBytes = ext.add(feeBytes, changeOutputBytes)
-    // double up to be safe
-    bytesAccum = ext.add(bytesAccum, changeOutputBytes)
-    feeBytes = ext.add(feeBytes, changeOutputBytes)
-  }
   // is already enough input?
-  if (!hasInvalidAmounts && ext.gte(inAccum, ext.add(outAccum, fee))) return utils.finalize(inputs, outputs, feeRate, changeOutputBytes, undefined, options)
+  if (!hasInvalidAmounts && ext.gte(inAccum, ext.add(outAccum, fee))) return utils.finalize(inputs, outputs, feeRate, changeOutputBytes, undefined, options, pendingBytes)
 
   const threshold = utils.dustThreshold(utils.dustOptions(options).changeOutput, feeRate, options)
   for (let i = 0; i < utxos.length; i++) {
@@ -78,7 +59,7 @@ function blackjack (utxos, inputs, outputs, feeRate, txVersion, memoSize, blobSi
     // Don't call finalize if we have invalid amounts
     if (hasInvalidAmounts) break
 
-    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options)
+    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
   }
   const calculatedFee = ext.mul(feeRate, bytesAccum)
 
