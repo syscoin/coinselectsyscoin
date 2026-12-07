@@ -10,13 +10,8 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
   const invalid = utils.validateDustOutputs(outputs, options)
   if (invalid) return invalid
 
-  const changeOutputBytes = utils.outputBytes({})
-  let memoPadding = 0
-  if (memoSize) {
-    memoPadding = memoSize + 5 + 8 // opreturn overhead + memo size + amount int64
-  }
-  blobSize = blobSize || 0
-
+  const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
+  const pendingBytes = utils.pendingDataBytes(memoSize, blobSize)
   // Determine sweep strategy based on subtractFeeFrom distribution
   const subtractFeeCount = outputs.filter(o => o.subtractFeeFrom === true).length
   const totalOutputs = outputs.length
@@ -24,12 +19,12 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
   // Use all inputs if:
   // 1. ALL outputs have subtractFeeFrom (true sweep), OR
   // 2. MAJORITY of outputs have subtractFeeFrom (sweep-like behavior)
-  const shouldUseAllInputs = subtractFeeCount === totalOutputs ||
+  const shouldUseAllInputs = (totalOutputs > 0 && subtractFeeCount === totalOutputs) ||
                             (subtractFeeCount > 0 && subtractFeeCount >= totalOutputs / 2)
   const hasSomeSubtractFee = subtractFeeCount > 0
 
   let feeBytes = new BN(changeOutputBytes.toNumber() + 4)
-  let bytesAccum = utils.transactionBytes(inputs, outputs)
+  let bytesAccum = utils.transactionBytes(inputs, outputs).add(pendingBytes)
   let inAccum = utils.sumOrNaN(inputs)
   let outAccum = utils.sumOrNaN(outputs)
 
@@ -37,27 +32,11 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
   const hasInvalidAmounts = !inAccum || !outAccum
 
   let fee = ext.mul(feeRate, bytesAccum)
-  const memBytes = new BN(memoPadding)
-  let blobBytes = new BN(blobSize)
-  // factor blobs by 100x in fee market
-  blobBytes = ext.mul(blobBytes, new BN(0.01))
-  bytesAccum = ext.add(bytesAccum, memBytes)
-  feeBytes = ext.add(feeBytes, memBytes)
-  feeBytes = ext.add(feeBytes, blobBytes)
   const dustAmount = utils.dustThreshold(utils.assetChangeOutput(null, options), feeRate, options)
-
-  if (blobSize) {
-    outAccum = ext.add(outAccum, dustAmount)
-    bytesAccum = ext.add(bytesAccum, changeOutputBytes)
-    feeBytes = ext.add(feeBytes, changeOutputBytes)
-    // double up to be safe
-    bytesAccum = ext.add(bytesAccum, changeOutputBytes)
-    feeBytes = ext.add(feeBytes, changeOutputBytes)
-  }
 
   // is already enough input?
   if (!hasInvalidAmounts && !shouldUseAllInputs && ext.gte(inAccum, ext.add(outAccum, fee))) {
-    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options)
+    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
   }
 
   for (let i = 0; i < utxos.length; i++) {
@@ -76,7 +55,7 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
 
         // Check transaction size limit
         if (bytesAccum.gt(new BN(maxTxSize))) {
-          return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options)
+          return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
         }
 
         inAccum = ext.add(inAccum, utxoValue)
@@ -113,7 +92,7 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
       // Don't add this input, use what we have so far
       if ((shouldUseAllInputs || hasSomeSubtractFee) && inputs.length > 0) {
         // For sweep or subtractFeeFrom, use current inputs even if we hit size limit
-        return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options)
+        return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
       }
       // For normal transactions, this means we can't fit enough inputs
       break
@@ -152,13 +131,13 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
       break
     }
 
-    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options)
+    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
   }
 
   // If sweep is specified and we've gone through all utxos,
   // use all inputs collected
   if (!hasInvalidAmounts && shouldUseAllInputs && inputs.length > 0) {
-    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options)
+    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
   }
 
   const calculatedFee = ext.mul(feeRate, bytesAccum)
