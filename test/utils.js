@@ -10,6 +10,7 @@ tape('utils', function (t) {
     t.equal(utils.transactionBytes([{ type: 'P2MR' }], []).toNumber(), 2051)
     const p2mr = Buffer.concat([Buffer.from([0x52, 32]), Buffer.alloc(32, 1)])
     const change = { scriptPubKey: p2mr }
+    t.equal(utils.transactionBytes([{ type: 'P2MR_SHRINCS_STATELESS' }], []).toNumber(), 1536)
     const input = { type: 'P2MR', value: new BN(100000) }
     const recipient = { ...change, value: new BN(10000) }
     const feeRate = new BN(3)
@@ -17,6 +18,9 @@ tape('utils', function (t) {
     t.equal(selected.outputs.length, 2)
     t.equal(utils.transactionBytes(selected.inputs, selected.outputs).toNumber(), 2137)
     t.ok(selected.fee.gte(feeRate.muln(2137)), 'pays for both P2MR output scripts including change')
+    const draft = require('../index').coinSelect([{ ...input, type: 'P2MR_SHRINCS_STATELESS' }], [], [recipient], feeRate, 2, 0, 0, { changeOutput: change })
+    t.equal(utils.transactionBytes(draft.inputs, draft.outputs).toNumber(), 1622)
+    t.ok(draft.fee.gte(feeRate.muln(1622)), 'pays for a stateless signature and both P2MR outputs')
     t.end()
   })
   t.test('PoDA charges the truncated sidecar vsize across funding strategies', t => {
