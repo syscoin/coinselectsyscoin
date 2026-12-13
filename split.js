@@ -7,7 +7,7 @@ module.exports = function split (utxos, outputs, feeRate, options) {
   if (!utils.uintOrNull(feeRate)) return { error: 'INVALID_FEE_RATE' }
   const invalid = utils.validateDustOutputs(outputs, options)
   if (invalid) return invalid
-  const changeOutputBytes = utils.outputBytes({})
+  const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
   const bytesAccum = utils.transactionBytes(utxos, outputs)
   const fee = ext.mul(feeRate, bytesAccum)
   if (outputs.length === 0) {

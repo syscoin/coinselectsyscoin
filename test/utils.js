@@ -4,6 +4,59 @@ const BN = require('bn.js')
 const ext = require('../bn-extensions')
 
 tape('utils', function (t) {
+  t.test('P2MR inputs reserve the complete Core witness weight', function (t) {
+    t.equal(utils.inputBytes({ type: 'P2MR' }).toNumber(), 2040)
+    t.equal(utils.inputBytes({ type: 'BECH32' }).toNumber(), 68)
+    t.equal(utils.transactionBytes([{ type: 'P2MR' }], []).toNumber(), 2051)
+    const p2mr = Buffer.concat([Buffer.from([0x52, 32]), Buffer.alloc(32, 1)])
+    const change = { scriptPubKey: p2mr }
+    t.equal(utils.transactionBytes([{ type: 'P2MR_SHRINCS_STATELESS' }], []).toNumber(), 1536)
+    const input = { type: 'P2MR', value: new BN(100000) }
+    const recipient = { ...change, value: new BN(10000) }
+    const feeRate = new BN(3)
+    const selected = require('../index').coinSelect([input], [], [recipient], feeRate, 2, 0, 0, { changeOutput: change })
+    t.equal(selected.outputs.length, 2)
+    t.equal(utils.transactionBytes(selected.inputs, selected.outputs).toNumber(), 2137)
+    t.ok(selected.fee.gte(feeRate.muln(2137)), 'pays for both P2MR output scripts including change')
+    const draft = require('../index').coinSelect([{ ...input, type: 'P2MR_SHRINCS_STATELESS' }], [], [recipient], feeRate, 2, 0, 0, { changeOutput: change })
+    t.equal(utils.transactionBytes(draft.inputs, draft.outputs).toNumber(), 1622)
+    t.ok(draft.fee.gte(feeRate.muln(1622)), 'pays for a stateless signature and both P2MR outputs')
+    t.end()
+  })
+  t.test('PoDA charges the truncated sidecar vsize across funding strategies', t => {
+    const blackjack = require('../blackjack').blackjack
+    const accumulative = require('../accumulative').accumulative
+    const select = require('../index').coinSelect
+    const rate = new BN(7)
+    const coin = value => ({ txId: String(value), vout: 0, type: 'BECH32', value: new BN(value) })
+    const pay = value => ({ type: 'BECH32', value: new BN(value) })
+    const blob = 10000
+    // 11 base + 68 input + 31 recipient + 48 commitment + 100 sidecar.
+    const minimum = 258 * 7
+    const amount = 10000
+    const exact = coin(amount + minimum)
+    for (const funded of [true, false]) {
+      for (const strategy of [blackjack, select, (u, i, o, r, v, m, b) => accumulative(u, i, o, r, m, b)]) {
+        const result = strategy(funded ? [] : [exact], funded ? [exact] : [], [pay(amount)], rate, 137, 0, blob)
+        t.equal(result.fee.toNumber(), minimum)
+        t.equal(result.outputs.length, 1)
+        const short = coin(amount + minimum - 1)
+        const failed = strategy(funded ? [] : [short], funded ? [short] : [], [pay(amount)], rate, 137, 0, blob)
+        t.equal(failed.error, 'INSUFFICIENT_FUNDS')
+        t.equal(failed.shortfall.toNumber(), 1)
+      }
+    }
+    const toppedUp = select([coin(5000)], [coin(amount + 1400)], [pay(amount)], rate, 137, 0, blob)
+    t.equal(toppedUp.inputs.length, 2)
+    const sweep = select([coin(amount)], [], [{ ...pay(amount), subtractFeeFrom: true }], rate, 137, 0, blob)
+    t.equal(sweep.outputs[0].value.toNumber(), amount - minimum)
+    const standalone = select([coin(10000), coin(10001)], [], [], rate, 137, 0, blob)
+    t.equal(standalone.inputs.length, 1, 'PoDA-only funding does not sweep the wallet')
+    for (const [size, vbytes] of [[0, 0], [1, 0], [99, 0], [100, 1], [101, 1], [199, 1], [200, 2], [2097152, 20971]]) {
+      t.equal(utils.transactionBytes([], [], size).sub(utils.transactionBytes([], [])).toNumber(), vbytes)
+    }
+    t.end()
+  })
   t.test('uintOrNull', function (t) {
     t.plan(8)
     t.ok(utils.uintOrNull(new BN(1)).cmp(ext.BN_ONE) === 0)

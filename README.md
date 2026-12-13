@@ -59,13 +59,22 @@ assertion about an operator's custom relay settings.
 Malformed recipient `scriptPubKey` or asset `changeScript` returns a structured
 `INVALID_OUTPUT_SCRIPT` before asset selection or allocation synchronization.
 
+Transaction fee rates are in satoshis per virtual byte. A PoDA sidecar adds one
+virtual byte for each complete 100 bytes of blob data.
+
+Use input type `P2MR_SHRINCS_STATELESS` (1,525 vB) when the wallet identifies
+a SHRINCS payment key. A v2 address alone does not identify the signing scheme.
+Use `P2MR` (2,040 vB) for the larger SLH-DSA opening. Supply the full
+`scriptPubKey` for recipients and `options.changeOutput` so each 32-byte
+witness program counts as a 43-byte output.
+
 **Pro-tip:** if you want to send-all inputs to an output address, `coinselectsyscoin/split` with a partial output (`.address` defined, no `.value`) can be used to send-all, while leaving an appropriate amount for the `fee`. 
 
 ## Example
 
 ``` javascript
 let coinSelect = require('coinselectsyscoin')
-let feeRate = 55 // satoshis per byte
+let feeRate = 55 // satoshis per virtual byte
 let utxos = [
   ...,
   {

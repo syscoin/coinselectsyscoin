@@ -6,7 +6,7 @@ module.exports = function broken (utxos, output, feeRate, options) {
   if (!utils.uintOrNull(feeRate)) return { error: 'INVALID_FEE_RATE' }
   const invalid = utils.validateDustOutputs([output], options)
   if (invalid) return invalid
-  const changeOutputBytes = utils.outputBytes({})
+  const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
   let bytesAccum = utils.transactionBytes(utxos, [])
   const value = utils.uintOrNull(output.value)
   const inAccum = utils.sumOrNaN(utxos)
