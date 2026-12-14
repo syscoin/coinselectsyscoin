@@ -10,13 +10,21 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
   const invalid = utils.validateDustOutputs(outputs, options)
   if (invalid) return invalid
 
-  const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
+  const change = utils.dustOptions(options).changeOutput
+  const changeOutputBytes = utils.outputBytes(change)
   const pendingBytes = utils.pendingDataBytes(memoSize, blobSize, outputs.length)
   // A marked output includes its own fee. Only an exact sweep needs every coin.
   const subtractFee = outputs.some(o => o.subtractFeeFrom === true)
   if (subtractFee && inputs.some(i => i.assetInfo)) return { error: 'SUBTRACT_FEE_FAILED' }
 
-  let feeBytes = subtractFee ? changeOutputBytes : changeOutputBytes.addn(4)
+  let feeBytes = changeOutputBytes
+  const finalize = () => {
+    // Retain the old reserve for estimated scripts, legacy inputs and data/asset sends.
+    const priced = o => !o.assetInfo && !o.script && o.scriptPubKey && utils.outputBytes(o).eqn(9 + o.scriptPubKey.length)
+    const sized = pendingBytes.isZero() && priced(change) && outputs.every(priced) &&
+      inputs.every(i => !i.assetInfo && i.type === 'P2MR_SHRINCS_STATELESS')
+    return utils.finalize(inputs, outputs, feeRate, subtractFee || sized ? feeBytes : feeBytes.addn(4), undefined, options, pendingBytes)
+  }
   let bytesAccum = utils.transactionBytes(inputs, outputs).add(pendingBytes)
   let inAccum = utils.sumOrNaN(inputs)
   let outAccum = utils.sumOrNaN(outputs)
@@ -26,7 +34,7 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
 
   const target = () => subtractFee ? outAccum : ext.add(outAccum, fee)
   if (ext.gte(inAccum, target())) {
-    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
+    return finalize()
   }
 
   for (let i = 0; i < utxos.length; i++) {
@@ -82,7 +90,7 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
 
     if (!ext.gte(inAccum, target())) continue
 
-    return utils.finalize(inputs, outputs, feeRate, feeBytes, undefined, options, pendingBytes)
+    return finalize()
   }
 
   const calculatedFee = ext.mul(feeRate, bytesAccum)

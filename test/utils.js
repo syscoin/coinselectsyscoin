@@ -27,6 +27,29 @@ tape('utils', function (t) {
     t.ok(draft.fee.gte(feeRate.muln(1622)), 'pays for a stateless signature and both P2MR outputs')
     t.end()
   })
+  t.test('ordinary SHRINCS sends keep relayable change at the quoted fee', t => {
+    const changeOutput = { scriptPubKey: Buffer.from('5220' + '11'.repeat(32), 'hex') }
+    const recipient = { scriptPubKey: Buffer.from('5220' + '22'.repeat(32), 'hex'), value: new BN(100000) }
+    const select = require('../index').coinSelect
+    for (const rate of [1, 2, 10]) {
+      const fee = 1622 * rate
+      for (const change of [329, 330, 330 + 4 * rate - 1]) {
+        const input = { type: 'P2MR_SHRINCS_STATELESS', value: new BN(100000 + fee + change) }
+        const result = select([input], [], [recipient], new BN(rate), 2, 0, 0, { changeOutput })
+        t.equal(result.fee.toNumber(), change < 330 ? fee + change : fee)
+        t.deepEqual(result.outputs.map(o => o.value.toNumber()), change < 330 ? [100000] : [100000, change])
+      }
+    }
+    const future = { ...recipient, scriptPubKey: Buffer.from('5320' + '33'.repeat(32), 'hex') }
+    const input = { type: 'P2MR_SHRINCS_STATELESS', value: new BN(103556) }
+    const unknown = select([input], [], [future], new BN(2), 2, 0, 0, { changeOutput })
+    t.equal(unknown.outputs.length, 1, 'preserve the reserve on unpriced destination scripts')
+    const legacy = [50556, 50556].map((value, vout) => ({ type: 'LEGACY', value: new BN(value), vout }))
+    const result = select(legacy, [], [recipient], new BN(2), 2, 0, 0, { changeOutput })
+    t.equal(result.outputs.length, 1, 'two legacy inputs may exceed their estimated size')
+    t.equal(result.fee.toNumber(), 1112)
+    t.end()
+  })
   t.test('CompactSize count growth is paid by the item crossing the boundary', t => {
     const select = require('../index').coinSelect
     const changeOutput = { scriptPubKey: Buffer.from('5220' + '11'.repeat(32), 'hex') }
