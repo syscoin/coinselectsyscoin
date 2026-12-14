@@ -13,7 +13,7 @@ function blackjack (utxos, inputs, outputs, feeRate, txVersion, memoSize, blobSi
   if (hasSubtractFee) return {}
 
   const changeOutputBytes = utils.outputBytes(utils.dustOptions(options).changeOutput)
-  const pendingBytes = utils.pendingDataBytes(memoSize, blobSize)
+  const pendingBytes = utils.pendingDataBytes(memoSize, blobSize, outputs.length)
   let feeBytes = new BN(changeOutputBytes.toNumber() + 4)
   let bytesAccum = utils.transactionBytes(inputs, outputs).add(pendingBytes)
   let inAccum = utils.sumOrNaN(inputs)
@@ -30,7 +30,7 @@ function blackjack (utxos, inputs, outputs, feeRate, txVersion, memoSize, blobSi
   const threshold = utils.dustThreshold(utils.dustOptions(options).changeOutput, feeRate, options)
   for (let i = 0; i < utxos.length; i++) {
     const input = utxos[i]
-    const inputBytes = utils.inputBytes(input)
+    const inputBytes = utils.withCountGrowth(utils.inputBytes(input), inputs.length)
     fee = ext.mul(feeRate, ext.add(bytesAccum, inputBytes))
     const inputValue = utils.uintOrNull(input.value)
 

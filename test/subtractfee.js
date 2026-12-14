@@ -212,3 +212,28 @@ test('max send with reasonable fee rate for comparison', function (t) {
   // Fee should be much lower than the high fee rate case
   t.ok(result.fee.lt(new BN(100000)), 'fee should be reasonable (< 100k sats)')
 })
+
+test('subtract fees from the explicit gross, preserving change and fixed inputs', function (t) {
+  const coin = (n, vout) => ({ txId: '11'.repeat(32), vout, type: 'BECH32', value: new BN(n) })
+  const changeOutput = { scriptPubKey: Buffer.from('5220' + '22'.repeat(32), 'hex') }
+  const pay = { value: new BN(10000), subtractFeeFrom: true }
+  const select = (coins, inputs = [], outputs = [pay]) =>
+    coinSelect(coins, inputs, outputs, new BN(1), 2, 0, 0, { changeOutput })
+  for (const fixed of [false, true]) {
+    const input = coin(100000, 0)
+    const result = select([input, coin(50000, 1)], fixed ? [input] : [])
+    t.deepEqual(result.inputs, [input])
+    t.equal(result.fee.toString(), '156')
+    t.deepEqual(result.outputs.map(o => o.value.toString()), ['9844', '90000'])
+    t.equal(result.outputs[1]?.changeIndex, 1)
+    t.deepEqual(result.outputs[1]?.scriptPubKey, changeOutput.scriptPubKey)
+  }
+  t.equal(select([coin(-1, 0)]).error, 'INVALID_AMOUNT')
+  t.equal(select([{ type: 'BECH32', vout: 0 }]).error, 'INVALID_AMOUNT')
+  t.equal(select([coin(10329, 0)]).error, 'DUST_OUTPUT', 'no overpayment for unusable change')
+  t.equal(select([coin(10330, 0)]).outputs[1]?.value.toString(), '330')
+  const mixed = select([coin(15000, 0)], [], [pay, { value: new BN(2000) }, { value: new BN(3000) }])
+  t.deepEqual(mixed.outputs?.map(o => o.value.toString()), ['9819', '2000', '3000'])
+  t.equal(pay.value.toString(), '10000')
+  t.end()
+})
