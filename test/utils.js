@@ -5,9 +5,12 @@ const ext = require('../bn-extensions')
 
 tape('utils', function (t) {
   t.test('P2MR inputs reserve the complete Core witness weight', function (t) {
-    t.equal(utils.inputBytes({ type: 'P2MR' }).toNumber(), 2040)
+    // Core serializes four witness items, including a 3-byte signature length.
+    const openingWeight = leaf => 41 * 4 + 1 + 3 + 5777 + 1 + 48 + 1 + leaf + 1 + 33
+    t.equal(utils.inputBytes({ type: 'P2MR' }).toNumber(), Math.ceil(openingWeight(101) / 4))
+    t.equal(utils.inputBytes({ type: 'P2MR_SHRINCS_STATELESS' }).toNumber(), Math.ceil(openingWeight(68) / 4))
     t.equal(utils.inputBytes({ type: 'BECH32' }).toNumber(), 68)
-    t.equal(utils.transactionBytes([{ type: 'P2MR' }], []).toNumber(), 2051)
+    t.equal(utils.transactionBytes([{ type: 'P2MR' }], []).toNumber(), 1544)
     const p2mr = Buffer.concat([Buffer.from([0x52, 32]), Buffer.alloc(32, 1)])
     const change = { scriptPubKey: p2mr }
     t.equal(utils.transactionBytes([{ type: 'P2MR_SHRINCS_STATELESS' }], []).toNumber(), 1536)
@@ -16,8 +19,8 @@ tape('utils', function (t) {
     const feeRate = new BN(3)
     const selected = require('../index').coinSelect([input], [], [recipient], feeRate, 2, 0, 0, { changeOutput: change })
     t.equal(selected.outputs.length, 2)
-    t.equal(utils.transactionBytes(selected.inputs, selected.outputs).toNumber(), 2137)
-    t.ok(selected.fee.gte(feeRate.muln(2137)), 'pays for both P2MR output scripts including change')
+    t.equal(utils.transactionBytes(selected.inputs, selected.outputs).toNumber(), 1630)
+    t.ok(selected.fee.gte(feeRate.muln(1630)), 'pays for both P2MR output scripts including change')
     const draft = require('../index').coinSelect([{ ...input, type: 'P2MR_SHRINCS_STATELESS' }], [], [recipient], feeRate, 2, 0, 0, { changeOutput: change })
     t.equal(utils.transactionBytes(draft.inputs, draft.outputs).toNumber(), 1622)
     t.ok(draft.fee.gte(feeRate.muln(1622)), 'pays for a stateless signature and both P2MR outputs')

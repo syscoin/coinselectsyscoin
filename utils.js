@@ -12,8 +12,8 @@ const TX_INPUT_SIZE = {
   LEGACY: new BN(147),
   P2SH: new BN(91),
   BECH32: new BN(68),
-  // SYSCOIN: Core's four-item SLH-DSA P2MR payment opening is 8,160 WU.
-  P2MR: new BN(2040),
+  // A v2 program hides its role. Bound SHRINCS collateral is largest at 6,130 WU.
+  P2MR: new BN(1533),
   // 164 non-witness WU and 5,933 witness WU, rounded up.
   P2MR_SHRINCS_STATELESS: new BN(1525)
 }

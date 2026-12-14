@@ -62,9 +62,10 @@ Malformed recipient `scriptPubKey` or asset `changeScript` returns a structured
 Transaction fee rates are in satoshis per virtual byte. A PoDA sidecar adds one
 virtual byte for each complete 100 bytes of blob data.
 
-Use input type `P2MR_SHRINCS_STATELESS` (1,525 vB) when the wallet identifies
-a SHRINCS payment key. A v2 address alone does not identify the signing scheme.
-Use `P2MR` (2,040 vB) for the larger SLH-DSA opening. Supply the full
+For the SHRINCS-only profile, use `P2MR_SHRINCS_STATELESS` (1,525 vB) for
+wallet-identified payments. A v2 address hides its role, so generic `P2MR`
+reserves 1,533 vB for the largest supported opening, bound collateral.
+These estimates exclude earlier standalone SLH-DSA profiles. Supply the full
 `scriptPubKey` for recipients and `options.changeOutput` so each 32-byte
 witness program counts as a 43-byte output.
 
