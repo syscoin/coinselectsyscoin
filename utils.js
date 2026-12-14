@@ -25,6 +25,10 @@ const TX_OUTPUT_SIZE = {
 }
 
 function inputBytes (input) {
+  // A low-S signature may still use a 33-byte R. Keep LEGACY for PSBT assembly.
+  if (input.type === 'LEGACY' && typeof input.p2pkhCompressed === 'boolean') {
+    return new BN(input.p2pkhCompressed ? 148 : 180)
+  }
   return TX_INPUT_SIZE[input.type] || TX_INPUT_SIZE.LEGACY
 }
 

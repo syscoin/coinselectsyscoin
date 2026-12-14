@@ -19,10 +19,11 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
 
   let feeBytes = changeOutputBytes
   const finalize = () => {
-    // Retain the old reserve for estimated scripts, legacy inputs and data/asset sends.
+    // Retain the old reserve for unknown input sizes, estimated scripts and data/asset sends.
     const priced = o => !o.assetInfo && !o.script && o.scriptPubKey && utils.outputBytes(o).eqn(9 + o.scriptPubKey.length)
     const sized = pendingBytes.isZero() && priced(change) && outputs.every(priced) &&
-      inputs.every(i => !i.assetInfo && i.type === 'P2MR_SHRINCS_STATELESS')
+      inputs.every(i => !i.assetInfo && (i.type === 'P2MR_SHRINCS_STATELESS' ||
+        (i.type === 'LEGACY' && typeof i.p2pkhCompressed === 'boolean')))
     return utils.finalize(inputs, outputs, feeRate, subtractFee || sized ? feeBytes : feeBytes.addn(4), undefined, options, pendingBytes)
   }
   let bytesAccum = utils.transactionBytes(inputs, outputs).add(pendingBytes)
