@@ -24,7 +24,8 @@ module.exports = function broken (utxos, output, feeRate, options) {
   const outputs = []
 
   while (true) {
-    const fee = ext.mul(feeRate, ext.add(bytesAccum, outputBytes))
+    const nextBytes = ext.add(bytesAccum, utils.withCountGrowth(outputBytes, outputs.length))
+    const fee = ext.mul(feeRate, nextBytes)
 
     // did we bust?
     if (ext.lt(inAccum, ext.add(outAccum, fee, value))) {
@@ -47,7 +48,7 @@ module.exports = function broken (utxos, output, feeRate, options) {
       break
     }
 
-    bytesAccum = ext.add(bytesAccum, outputBytes)
+    bytesAccum = nextBytes
     outAccum = ext.add(outAccum, value)
     outputs.push(output)
   }

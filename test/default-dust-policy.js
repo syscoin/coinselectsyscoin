@@ -27,6 +27,18 @@ for (const [type, scriptPubKey, minimum] of [['BECH32', p2wpkh, 294], ['LEGACY',
     assert.strictEqual(run(minimum).outputs[0].value.toString(), String(minimum))
   })
 }
+test('scoped WIF inputs pay for a full signature and keep 546 sats of change', () => {
+  const changeOutput = { scriptPubKey: p2pkh }
+  const recipient = { ...changeOutput, value: new BN(100000) }
+  for (const [p2pkhCompressed, bytes] of [[true, 148], [false, 180]]) {
+    const fee = 2 * (11 + bytes + 2 * 34)
+    const input = { type: 'LEGACY', p2pkhCompressed, value: new BN(100000 + fee + 546) }
+    const result = candidate.coinSelect([input], [], [recipient], new BN(2), 2, 0, 0, { changeOutput })
+    assert.strictEqual(result.fee.toNumber(), fee)
+    assert.strictEqual(result.outputs[1].value.toNumber(), 546)
+  }
+  assert.strictEqual(utils.inputBytes({ type: 'LEGACY' }).toNumber(), 147)
+})
 test('missing type is conservative LEGACY and actual script wins over hints/data script', () => {
   assert.strictEqual(utils.dustThreshold({}).toString(), '546')
   assert.strictEqual(utils.dustThreshold({ type: 'unknown' }).toString(), '546')

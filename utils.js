@@ -12,7 +12,7 @@ const TX_INPUT_SIZE = {
   LEGACY: new BN(147),
   P2SH: new BN(91),
   BECH32: new BN(68),
-  // SYSCOIN: Core's four-item SLH-DSA P2MR payment opening is 8,160 WU.
+  // A v2 program alone does not identify the signing profile. Keep the unclassified input reserve.
   P2MR: new BN(2040),
   // 164 non-witness WU and 5,933 witness WU, rounded up.
   P2MR_SHRINCS_STATELESS: new BN(1525)
@@ -25,6 +25,10 @@ const TX_OUTPUT_SIZE = {
 }
 
 function inputBytes (input) {
+  // A low-S signature may still use a 33-byte R. Keep LEGACY for PSBT assembly.
+  if (input.type === 'LEGACY' && typeof input.p2pkhCompressed === 'boolean') {
+    return new BN(input.p2pkhCompressed ? 148 : 180)
+  }
   return TX_INPUT_SIZE[input.type] || TX_INPUT_SIZE.LEGACY
 }
 
@@ -136,15 +140,24 @@ function blobVbytes (blobSize) {
   return blobSize ? new BN(blobSize).divn(100) : ext.BN_ZERO
 }
 
-function pendingDataBytes (memoSize, blobSize) {
+// TX_BASE_SIZE includes one CompactSize byte for each input/output count.
+function countOverhead (count) {
+  return count < 253 ? 0 : count <= 0xffff ? 2 : 4
+}
+
+function withCountGrowth (bytes, count) {
+  return count === 252 || count === 0xffff ? bytes.addn(2) : bytes
+}
+
+function pendingDataBytes (memoSize, blobSize, outputCount = 0) {
   // The builder appends its data output after selection. A legacy PoDA commitment
   // script is 35 bytes; modern callers provide the actual script length.
   const dataSize = blobSize ? Math.max(35, memoSize || 0) : memoSize
-  return blobVbytes(blobSize).addn(dataSize ? dataSize + 13 : 0)
+  return dataSize ? withCountGrowth(blobVbytes(blobSize).addn(dataSize + 13), outputCount) : ext.BN_ZERO
 }
 
 function transactionBytes (inputs, outputs, blobSize) {
-  return TX_BASE_SIZE.add(blobVbytes(blobSize))
+  return TX_BASE_SIZE.add(blobVbytes(blobSize)).iaddn(countOverhead(inputs.length) + countOverhead(outputs.length))
     .add(inputs.reduce(function (a, x) {
       return ext.add(a, inputBytes(x))
     }, ext.BN_ZERO))
@@ -178,14 +191,15 @@ function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options, pendi
   const invalid = validateDustOutputs(outputs, options)
   if (invalid) return invalid
   const bytesAccum = transactionBytes(inputs, outputs).add(pendingBytes)
-  const feeAfterExtraOutput = ext.mul(feeRate, ext.add(bytesAccum, feeBytes))
+  const outputCount = outputs.length + (pendingBytes.isZero() ? 0 : 1)
+  const feeAfterExtraOutput = ext.mul(feeRate, ext.add(bytesAccum, withCountGrowth(feeBytes, outputCount)))
   const inputTotal = sumOrNaN(inputs)
   const outputTotal = sumOrNaN(outputs, txVersion)
-  const remainderAfterExtraOutput = ext.sub(inputTotal, ext.add(outputTotal, feeAfterExtraOutput))
+  const changeOutput = dustOptions(options).changeOutput
+  const changeDust = dustThreshold(changeOutput, feeRate, options)
 
-  // Fundamental validation: input must ALWAYS be >= output regardless of subtractFeeFrom
-  // subtractFeeFrom can only reduce outputs, never create value from nothing
-  if (inputTotal && outputTotal && inputTotal.lt(outputTotal)) {
+  if (!inputTotal || !outputTotal) return { error: 'INVALID_AMOUNT', fee: ext.mul(feeRate, bytesAccum) }
+  if (inputTotal.lt(outputTotal)) {
     const shortfall = outputTotal.sub(inputTotal)
     return {
       error: 'INSUFFICIENT_FUNDS',
@@ -204,9 +218,16 @@ function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options, pendi
   const subtractFeeOutputs = outputs.map((output, index) => ({ output, index }))
     .filter(item => item.output.subtractFeeFrom === true)
 
+  const change = subtractFeeOutputs.length
+    ? ext.sub(inputTotal, outputTotal)
+    : ext.sub(inputTotal, ext.add(outputTotal, feeAfterExtraOutput))
+
   if (subtractFeeOutputs.length > 0) {
-    // Calculate fee without change output
-    const fee = ext.mul(feeRate, bytesAccum)
+    // Dropping even dust here would spend more than the stated gross.
+    const fee = change.isZero() ? ext.mul(feeRate, bytesAccum) : feeAfterExtraOutput
+    if (!change.isZero() && change.lt(changeDust)) {
+      return { error: 'DUST_OUTPUT', fee, details: { outputIndex: outputs.length, minimum: changeDust, value: change } }
+    }
     const outputsCopy = outputs.slice()
     let remainingFee = fee
 
@@ -251,18 +272,11 @@ function finalize (inputs, outputs, feeRate, feeBytes, txVersion, options, pendi
       }
     }
 
-    return {
-      inputs,
-      outputs: outputsCopy,
-      fee
-    }
+    outputs = outputsCopy
   }
 
-  // Normal case: add change output if needed
-  const changeOutput = dustOptions(options).changeOutput
-  const changeDust = dustThreshold(changeOutput, feeRate, options)
-  if (ext.gte(remainderAfterExtraOutput, changeDust)) {
-    outputs = outputs.concat(Object.assign({}, changeOutput, { changeIndex: outputs.length, value: remainderAfterExtraOutput }))
+  if (ext.gt(change, ext.BN_ZERO) && ext.gte(change, changeDust)) {
+    outputs = outputs.concat(Object.assign({}, changeOutput, { changeIndex: outputs.length, value: change }))
   }
 
   const fee = ext.sub(inputTotal, sumOrNaN(outputs, txVersion))
@@ -320,5 +334,6 @@ module.exports = {
   uintOrNull,
   validateAssetScripts,
   validateDustOutputs,
+  withCountGrowth,
   isNonAssetFunded
 }

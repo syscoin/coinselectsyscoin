@@ -5,7 +5,11 @@ const ext = require('../bn-extensions')
 
 tape('utils', function (t) {
   t.test('P2MR inputs reserve the complete Core witness weight', function (t) {
-    t.equal(utils.inputBytes({ type: 'P2MR' }).toNumber(), 2040)
+    // Core serializes four witness items, including a 3-byte signature length.
+    const openingWeight = leaf => 41 * 4 + 1 + 3 + 5777 + 1 + 48 + 1 + leaf + 1 + 33
+    t.equal(utils.inputBytes({ type: 'P2MR' }).toNumber(), 2040, 'unknown opening')
+    t.ok(utils.inputBytes({ type: 'P2MR' }).gte(new BN(Math.ceil(openingWeight(101) / 4))), 'covers bound collateral')
+    t.equal(utils.inputBytes({ type: 'P2MR_SHRINCS_STATELESS' }).toNumber(), Math.ceil(openingWeight(68) / 4))
     t.equal(utils.inputBytes({ type: 'BECH32' }).toNumber(), 68)
     t.equal(utils.transactionBytes([{ type: 'P2MR' }], []).toNumber(), 2051)
     const p2mr = Buffer.concat([Buffer.from([0x52, 32]), Buffer.alloc(32, 1)])
@@ -21,6 +25,51 @@ tape('utils', function (t) {
     const draft = require('../index').coinSelect([{ ...input, type: 'P2MR_SHRINCS_STATELESS' }], [], [recipient], feeRate, 2, 0, 0, { changeOutput: change })
     t.equal(utils.transactionBytes(draft.inputs, draft.outputs).toNumber(), 1622)
     t.ok(draft.fee.gte(feeRate.muln(1622)), 'pays for a stateless signature and both P2MR outputs')
+    t.end()
+  })
+  t.test('ordinary SHRINCS sends keep relayable change at the quoted fee', t => {
+    const changeOutput = { scriptPubKey: Buffer.from('5220' + '11'.repeat(32), 'hex') }
+    const recipient = { scriptPubKey: Buffer.from('5220' + '22'.repeat(32), 'hex'), value: new BN(100000) }
+    const select = require('../index').coinSelect
+    for (const rate of [1, 2, 10]) {
+      const fee = 1622 * rate
+      for (const change of [329, 330, 330 + 4 * rate - 1]) {
+        const input = { type: 'P2MR_SHRINCS_STATELESS', value: new BN(100000 + fee + change) }
+        const result = select([input], [], [recipient], new BN(rate), 2, 0, 0, { changeOutput })
+        t.equal(result.fee.toNumber(), change < 330 ? fee + change : fee)
+        t.deepEqual(result.outputs.map(o => o.value.toNumber()), change < 330 ? [100000] : [100000, change])
+      }
+    }
+    const future = { ...recipient, scriptPubKey: Buffer.from('5320' + '33'.repeat(32), 'hex') }
+    const input = { type: 'P2MR_SHRINCS_STATELESS', value: new BN(103556) }
+    const unknown = select([input], [], [future], new BN(2), 2, 0, 0, { changeOutput })
+    t.equal(unknown.outputs.length, 1, 'preserve the reserve on unpriced destination scripts')
+    const legacy = [50556, 50556].map((value, vout) => ({ type: 'LEGACY', value: new BN(value), vout }))
+    const result = select(legacy, [], [recipient], new BN(2), 2, 0, 0, { changeOutput })
+    t.equal(result.outputs.length, 1, 'two legacy inputs may exceed their estimated size')
+    t.equal(result.fee.toNumber(), 1112)
+    t.end()
+  })
+  t.test('CompactSize count growth is paid by the item crossing the boundary', t => {
+    const select = require('../index').coinSelect
+    const changeOutput = { scriptPubKey: Buffer.from('5220' + '11'.repeat(32), 'hex') }
+    const recipient = { ...changeOutput, value: new BN(1000) }
+    const input = { type: 'P2MR_SHRINCS_STATELESS', value: new BN(1000000) }
+    const outputs = Array(252).fill(recipient)
+    const rate = new BN(1)
+    const fee = 11 + 1525 + 253 * 43 + 2
+    t.equal(utils.transactionBytes([input], outputs).toNumber(), fee - 45)
+    t.equal(utils.transactionBytes([input], outputs.concat(recipient)).toNumber(), fee)
+    const funded = select([], [input], outputs, rate, 2, 0, 0, { changeOutput })
+    t.equal(funded.fee.toNumber(), fee, 'change is output 253')
+    t.equal(utils.pendingDataBytes(35, 0, outputs.length).toNumber(), 50, 'pending data is output 253')
+    t.equal(utils.pendingDataBytes(35, 0, 65535).toNumber(), 50, 'pending data is output 65536')
+    t.equal(utils.transactionBytes([], Array(65536).fill(recipient)).toNumber(), 11 + 65536 * 43 + 4)
+    const threshold = 11 + 253 * 68 + 2 + 43
+    const inputs = Array.from({ length: 252 }, (_, vout) => ({ type: 'BECH32', value: new BN(1000), vout }))
+    const last = { type: 'BECH32', value: new BN(1000), vout: 252 }
+    const target = { ...recipient, value: new BN(253000 - threshold + 1) }
+    t.equal(select([last], inputs, [target], rate, 2).error, 'INSUFFICIENT_FUNDS', 'input 253 needs two more bytes')
     t.end()
   })
   t.test('PoDA charges the truncated sidecar vsize across funding strategies', t => {
