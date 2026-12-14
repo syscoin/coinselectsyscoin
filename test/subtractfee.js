@@ -231,7 +231,18 @@ test('subtract fees from the explicit gross, preserving change and fixed inputs'
   t.equal(select([coin(-1, 0)]).error, 'INVALID_AMOUNT')
   t.equal(select([{ type: 'BECH32', vout: 0 }]).error, 'INVALID_AMOUNT')
   t.equal(select([coin(10329, 0)]).error, 'DUST_OUTPUT', 'no overpayment for unusable change')
-  t.equal(select([coin(10330, 0)]).outputs[1]?.value.toString(), '330')
+  const first = coin(10329, 0)
+  const extra = coin(1000, 1)
+  const asset = { ...coin(2000, 2), assetInfo: { assetGuid: '1' } }
+  t.equal(select([first, asset]).error, 'DUST_OUTPUT')
+  for (const fixed of [false, true]) {
+    const res = select([first, asset, extra, coin(900, 3)], fixed ? [first] : [])
+    t.deepEqual(res.inputs, [first, extra])
+    t.equal(res.outputs?.[1].value.toString(), '1329')
+    t.equal(res.outputs?.[0].value.add(res.fee).toString(), '10000')
+  }
+  t.equal(select([coin(10330, 0), extra]).outputs[1]?.value.toString(), '330')
+  t.equal(select([coin(10000, 0), extra]).inputs.length, 1)
   const mixed = select([coin(15000, 0)], [], [pay, { value: new BN(2000) }, { value: new BN(3000) }])
   t.deepEqual(mixed.outputs?.map(o => o.value.toString()), ['9819', '2000', '3000'])
   t.equal(pay.value.toString(), '10000')
