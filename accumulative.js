@@ -33,10 +33,12 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
   let fee = ext.mul(feeRate, bytesAccum)
   const dustAmount = utils.dustThreshold(utils.assetChangeOutput(null, options), feeRate, options)
 
-  const target = () => subtractFee ? outAccum : ext.add(outAccum, fee)
-  if (ext.gte(inAccum, target())) {
-    return finalize()
-  }
+  // A sub-dust surplus cannot be added to the fee of a fixed gross payment.
+  const withChange = subtractFee && ext.add(outAccum, utils.dustThreshold(change, feeRate, options))
+  const funded = () => subtractFee
+    ? ext.eq(inAccum, outAccum) || ext.gte(inAccum, withChange)
+    : ext.gte(inAccum, ext.add(outAccum, fee))
+  if (funded()) return finalize()
 
   for (let i = 0; i < utxos.length; i++) {
     const utxo = utxos[i]
@@ -89,10 +91,11 @@ function accumulative (utxos, inputs, outputs, feeRate, memoSize, blobSize, maxT
 
     fee = ext.mul(feeRate, bytesAccum)
 
-    if (!ext.gte(inAccum, target())) continue
-
-    return finalize()
+    if (funded()) return finalize()
   }
+
+  // Preserve the change error if no eligible input could bring it up to dust.
+  if (subtractFee && ext.gte(inAccum, outAccum)) return finalize()
 
   const calculatedFee = ext.mul(feeRate, bytesAccum)
 
